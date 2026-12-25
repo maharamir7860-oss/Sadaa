@@ -1,4 +1,6 @@
 
+import 'dart:async';
+
 import 'package:android_intent_plus/android_intent.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -198,7 +200,6 @@ class _SadaaHomeState extends State<SadaaHome> {
     }
   }
 
-  // آواز سے WhatsApp رابطہ تلاش کرنے کا نیا فیچر
   String? _extractContactName(String spokenText) {
     String name = spokenText.toLowerCase().trim();
 
@@ -255,9 +256,7 @@ class _SadaaHomeState extends State<SadaaHome> {
         text.contains('واٹس ایپ') ||
         text.contains('whatsapp');
 
-    if (!isMessageCommand) {
-      return;
-    }
+    if (!isMessageCommand) return;
 
     final contactName = _extractContactName(spokenText);
 
@@ -365,6 +364,54 @@ class _SadaaHomeState extends State<SadaaHome> {
     }
   }
 
+  // WhatsApp پیغام آواز سے سننے کا فیچر
+  Future<String?> _captureVoiceMessage() async {
+    if (!_speechAvailable) {
+      _showMessage('مائیک کی سہولت دستیاب نہیں۔');
+      return null;
+    }
+
+    final completer = Completer<String?>();
+
+    try {
+      await _speech.listen(
+        localeId: 'ur_PK',
+        listenFor: const Duration(seconds: 20),
+        pauseFor: const Duration(seconds: 3),
+        onResult: (result) {
+          if (result.finalResult && !completer.isCompleted) {
+            completer.complete(result.recognizedWords.trim());
+          }
+        },
+      );
+
+      if (mounted) {
+        setState(() => _isListening = true);
+      }
+
+      final message = await completer.future.timeout(
+        const Duration(seconds: 25),
+        onTimeout: () => null,
+      );
+
+      await _speech.stop();
+
+      if (mounted) {
+        setState(() => _isListening = false);
+      }
+
+      return message;
+    } catch (e) {
+      await _speech.stop();
+
+      if (mounted) {
+        setState(() => _isListening = false);
+      }
+
+      return null;
+    }
+  }
+
   Future<void> _composeWhatsAppMessage(Contact contact) async {
     if (contact.phones.isEmpty) {
       _showMessage('اس رابطے کا فون نمبر محفوظ نہیں ہے۔');
@@ -373,55 +420,21 @@ class _SadaaHomeState extends State<SadaaHome> {
 
     final phone = contact.phones.first.number;
     final name = contact.displayName;
-    final messageController = TextEditingController();
 
-    await _speak('یار امیر، $name کے لیے کیا پیغام بھیجنا ہے؟');
+    await _speak('یار امیر، $name کے لیے اپنا پیغام بولیں۔');
 
-    if (!mounted) {
-      messageController.dispose();
+    if (!mounted) return;
+
+    final message = await _captureVoiceMessage();
+
+    if (message == null || message.isEmpty || !mounted) {
+      await _speak('پیغام سمجھ نہیں آیا۔ دوبارہ کوشش کریں۔');
       return;
     }
 
-    final message = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: Text('پیغام برائے $name'),
-          content: TextField(
-            controller: messageController,
-            autofocus: true,
-            minLines: 2,
-            maxLines: 5,
-            textDirection: TextDirection.rtl,
-            decoration: const InputDecoration(
-              hintText: 'اپنا WhatsApp پیغام لکھیں...',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('منسوخ'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final value = messageController.text.trim();
-                if (value.isNotEmpty) {
-                  Navigator.pop(dialogContext, value);
-                }
-              },
-              child: const Text('پیغام تیار کریں'),
-            ),
-          ],
-        );
-      },
-    );
+    _addMessage(message, true);
 
-    messageController.dispose();
-
-    if (message == null || message.isEmpty || !mounted) return;
-
-    await _speak('یار امیر، $name کے لیے آپ کا پیغام یہ ہے: $message');
+    await _speak('آپ کا پیغام یہ ہے: $message');
 
     if (!mounted) return;
 
