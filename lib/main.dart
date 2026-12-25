@@ -1,9 +1,9 @@
+
 import 'package:android_intent_plus/android_intent.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 import 'package:flutter_contacts/flutter_contacts.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -290,7 +290,6 @@ class _SadaaHomeState extends State<SadaaHome> {
 
     final phone = contact.phones.first.number;
     final name = contact.displayName;
-
     final messageController = TextEditingController();
 
     final message = await showDialog<String>(
@@ -371,27 +370,66 @@ class _SadaaHomeState extends State<SadaaHome> {
       number = '92${number.substring(1)}';
     }
 
+    if (number.isEmpty) {
+      _showMessage('فون نمبر درست نہیں ہے۔');
+      return;
+    }
+
     final uri = Uri.https(
       'wa.me',
       '/$number',
       {'text': message},
     );
 
+    final selectedAccount = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('WhatsApp اکاؤنٹ منتخب کریں'),
+          content: const Text(
+            'آپ کس WhatsApp اکاؤنٹ سے پیغام بھیجنا چاہتے ہیں؟',
+            textDirection: TextDirection.rtl,
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, null),
+              child: const Text('منسوخ'),
+            ),
+            OutlinedButton(
+              onPressed: () {
+                Navigator.pop(dialogContext, 'com.whatsapp.w4b');
+              },
+              child: const Text('دوستوں والا Business'),
+            ),
+            FilledButton(
+              onPressed: () {
+                Navigator.pop(dialogContext, 'com.whatsapp');
+              },
+              child: const Text('پرائیویٹ WhatsApp'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (selectedAccount == null) return;
+
     try {
-      final opened = await launchUrl(
-        uri,
-        mode: LaunchMode.externalApplication,
+      final intent = AndroidIntent(
+        action: 'android.intent.action.VIEW',
+        data: uri.toString(),
+        package: selectedAccount,
       );
 
-      if (!opened) {
-        _showMessage('WhatsApp نہیں کھل سکا۔');
-      } else {
-        _showMessage(
-          'پیغام تیار ہے۔ درست WhatsApp اکاؤنٹ منتخب کرکے خود Send دبائیں۔',
-        );
-      }
+      await intent.launch();
+
+      _showMessage(
+        'WhatsApp کھل گیا تو پیغام چیک کریں اور خود Send دبائیں۔',
+      );
     } catch (e) {
-      _showMessage('WhatsApp کھولنے میں مسئلہ پیش آیا۔');
+      _showMessage(
+        'منتخب WhatsApp نہیں کھل سکا۔ دیکھیں کہ وہ موبائل میں انسٹال ہے یا نہیں۔',
+      );
     }
   }
 
