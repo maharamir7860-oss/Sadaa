@@ -2,6 +2,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_to_text.dart';
+import 'package:flutter_contacts/flutter_contacts.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -75,36 +77,26 @@ class _SadaaHomeState extends State<SadaaHome> {
       await _tts.setVolume(1.0);
 
       _tts.setStartHandler(() {
-        if (mounted) {
-          setState(() => _isSpeaking = true);
-        }
+        if (mounted) setState(() => _isSpeaking = true);
       });
 
       _tts.setCompletionHandler(() {
-        if (mounted) {
-          setState(() => _isSpeaking = false);
-        }
+        if (mounted) setState(() => _isSpeaking = false);
       });
 
       _tts.setErrorHandler((message) {
-        if (mounted) {
-          setState(() => _isSpeaking = false);
-        }
+        if (mounted) setState(() => _isSpeaking = false);
       });
 
       final available = await _speech.initialize(
         onStatus: (status) {
           if (mounted) {
-            setState(() {
-              _isListening = _speech.isListening;
-            });
+            setState(() => _isListening = _speech.isListening);
           }
         },
         onError: (error) {
           if (mounted) {
-            setState(() {
-              _isListening = false;
-            });
+            setState(() => _isListening = false);
             _showMessage('مائیک میں مسئلہ ہے۔ دوبارہ کوشش کریں۔');
           }
         },
@@ -122,7 +114,6 @@ class _SadaaHomeState extends State<SadaaHome> {
 
   void _showMessage(String message) {
     if (!mounted) return;
-
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message)),
     );
@@ -132,9 +123,7 @@ class _SadaaHomeState extends State<SadaaHome> {
     if (text.trim().isEmpty) return;
 
     setState(() {
-      _messages.add(
-        ChatMessage(text: text.trim(), isUser: isUser),
-      );
+      _messages.add(ChatMessage(text: text.trim(), isUser: isUser));
     });
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -171,7 +160,7 @@ class _SadaaHomeState extends State<SadaaHome> {
       final now = DateTime.now();
       final hour = now.hour.toString().padLeft(2, '0');
       final minute = now.minute.toString().padLeft(2, '0');
-      return 'اس وقت گھڑی کے مطابق $hour بج کر $minute منٹ ہوئے ہیں۔';
+      return 'اس وقت $hour بج کر $minute منٹ ہوئے ہیں۔';
     }
 
     if (text.contains('خدا حافظ') || text.contains('الوداع')) {
@@ -197,7 +186,6 @@ class _SadaaHomeState extends State<SadaaHome> {
     if (!mounted) return;
 
     _addMessage(reply, false);
-
     setState(() => _isBusy = false);
 
     await _speak(reply);
@@ -224,9 +212,7 @@ class _SadaaHomeState extends State<SadaaHome> {
 
     if (_speech.isListening) {
       await _speech.stop();
-      if (mounted) {
-        setState(() => _isListening = false);
-      }
+      if (mounted) setState(() => _isListening = false);
       return;
     }
 
@@ -259,6 +245,156 @@ class _SadaaHomeState extends State<SadaaHome> {
     }
   }
 
+  Future<void> _openContacts() async {
+    try {
+      final permission =
+          await FlutterContacts.requestPermission(readonly: true);
+
+      if (!permission) {
+        _showMessage('رابطوں تک رسائی کی اجازت نہیں ملی۔');
+        return;
+      }
+
+      final contacts =
+          await FlutterContacts.getContacts(withProperties: true);
+
+      if (!mounted) return;
+
+      if (contacts.isEmpty) {
+        _showMessage('موبائل میں کوئی رابطہ نہیں ملا۔');
+        return;
+      }
+
+      final selectedContact = await showModalBottomSheet<Contact>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: const Color(0xFF191D32),
+        builder: (context) {
+          return _ContactPicker(contacts: contacts);
+        },
+      );
+
+      if (selectedContact != null && mounted) {
+        await _composeWhatsAppMessage(selectedContact);
+      }
+    } catch (e) {
+      _showMessage('رابطے حاصل نہیں ہو سکے۔ دوبارہ کوشش کریں۔');
+    }
+  }
+
+  Future<void> _composeWhatsAppMessage(Contact contact) async {
+    if (contact.phones.isEmpty) {
+      _showMessage('اس رابطے کا فون نمبر محفوظ نہیں ہے۔');
+      return;
+    }
+
+    final phone = contact.phones.first.number;
+    final name = contact.displayName;
+
+    final messageController = TextEditingController();
+
+    final message = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: Text('پیغام برائے $name'),
+          content: TextField(
+            controller: messageController,
+            autofocus: true,
+            minLines: 2,
+            maxLines: 5,
+            textDirection: TextDirection.rtl,
+            decoration: const InputDecoration(
+              hintText: 'اپنا WhatsApp پیغام لکھیں...',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('منسوخ'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final value = messageController.text.trim();
+                if (value.isNotEmpty) {
+                  Navigator.pop(dialogContext, value);
+                }
+              },
+              child: const Text('پیغام تیار کریں'),
+            ),
+          ],
+        );
+      },
+    );
+
+    messageController.dispose();
+
+    if (message == null || message.isEmpty || !mounted) return;
+
+    await _speak('یار امیر، $name کے لیے آپ کا پیغام یہ ہے: $message');
+
+    if (!mounted) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('پیغام کی تصدیق'),
+          content: Text(
+            'رابطہ: $name\n\nپیغام:\n$message\n\nکیا WhatsApp کھول دوں؟',
+            textDirection: TextDirection.rtl,
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('نہیں'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('WhatsApp کھولیں'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed == true) {
+      await _openWhatsApp(phone, message);
+    }
+  }
+
+  Future<void> _openWhatsApp(String phone, String message) async {
+    String number = phone.replaceAll(RegExp(r'[^0-9]'), '');
+
+    if (number.startsWith('0')) {
+      number = '92${number.substring(1)}';
+    }
+
+    final uri = Uri.https(
+      'wa.me',
+      '/$number',
+      {'text': message},
+    );
+
+    try {
+      final opened = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+
+      if (!opened) {
+        _showMessage('WhatsApp نہیں کھل سکا۔');
+      } else {
+        _showMessage(
+          'پیغام تیار ہے۔ درست WhatsApp اکاؤنٹ منتخب کرکے خود Send دبائیں۔',
+        );
+      }
+    } catch (e) {
+      _showMessage('WhatsApp کھولنے میں مسئلہ پیش آیا۔');
+    }
+  }
+
   @override
   void dispose() {
     _speech.stop();
@@ -286,6 +422,14 @@ class _SadaaHomeState extends State<SadaaHome> {
             ],
           ),
           actions: [
+            IconButton(
+              onPressed: _openContacts,
+              icon: const Icon(
+                Icons.contacts,
+                color: Color(0xFFAA9AFF),
+              ),
+              tooltip: 'WhatsApp رابطے',
+            ),
             IconButton(
               onPressed: () async {
                 await _tts.stop();
@@ -392,6 +536,87 @@ class _SadaaHomeState extends State<SadaaHome> {
                   ],
                 ),
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ContactPicker extends StatefulWidget {
+  final List<Contact> contacts;
+
+  const _ContactPicker({required this.contacts});
+
+  @override
+  State<_ContactPicker> createState() => _ContactPickerState();
+}
+
+class _ContactPickerState extends State<_ContactPicker> {
+  String searchText = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final filtered = widget.contacts.where((contact) {
+      return contact.displayName
+          .toLowerCase()
+          .contains(searchText.toLowerCase());
+    }).toList();
+
+    return SafeArea(
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.75,
+        child: Column(
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text(
+                'WhatsApp رابطہ منتخب کریں',
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: TextField(
+                onChanged: (value) {
+                  setState(() => searchText = value);
+                },
+                decoration: const InputDecoration(
+                  hintText: 'رابطہ تلاش کریں...',
+                  prefixIcon: Icon(Icons.search),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: filtered.isEmpty
+                  ? const Center(child: Text('کوئی رابطہ نہیں ملا۔'))
+                  : ListView.builder(
+                      itemCount: filtered.length,
+                      itemBuilder: (context, index) {
+                        final contact = filtered[index];
+
+                        return ListTile(
+                          leading: const CircleAvatar(
+                            child: Icon(Icons.person),
+                          ),
+                          title: Text(contact.displayName),
+                          subtitle: Text(
+                            contact.phones.isNotEmpty
+                                ? contact.phones.first.number
+                                : 'نمبر موجود نہیں',
+                          ),
+                          onTap: () {
+                            Navigator.pop(context, contact);
+                          },
+                        );
+                      },
+                    ),
             ),
           ],
         ),
