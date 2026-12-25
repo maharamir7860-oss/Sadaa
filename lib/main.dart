@@ -106,9 +106,7 @@ class _SadaaHomeState extends State<SadaaHome> {
         setState(() => _speechAvailable = available);
       }
     } catch (e) {
-      if (mounted) {
-        _showMessage('آواز کی سہولت شروع نہیں ہو سکی۔');
-      }
+      _showMessage('آواز کی سہولت شروع نہیں ہو سکی۔');
     }
   }
 
@@ -200,6 +198,82 @@ class _SadaaHomeState extends State<SadaaHome> {
     }
   }
 
+  // آواز سے WhatsApp رابطہ تلاش کرنے کا نیا فیچر
+  String? _extractContactName(String spokenText) {
+    String name = spokenText.toLowerCase().trim();
+
+    final commandWords = [
+      'صدا',
+      'سدا',
+      'sadaa',
+      'sada',
+      'مجھے',
+      'ذرا',
+      'پلیز',
+      'please',
+      'کو',
+      'کے لیے',
+      'کے لئے',
+      'میسج',
+      'میسیج',
+      'پیغام',
+      'message',
+      'msg',
+      'واٹس ایپ',
+      'whatsapp',
+      'بھیجو',
+      'بھیج دو',
+      'بھیجیں',
+      'کرو',
+      'کر دو',
+      'کرنا',
+      'لکھو',
+      'send',
+    ];
+
+    for (final word in commandWords) {
+      name = name.replaceAll(word, ' ');
+    }
+
+    name = name.replaceAll(RegExp(r'[،,.!?]'), ' ');
+    name = name.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+    if (name.isEmpty || name.length < 2) return null;
+
+    return name;
+  }
+
+  Future<void> _handleVoiceCommand(String spokenText) async {
+    final text = spokenText.toLowerCase();
+
+    final isMessageCommand =
+        text.contains('میسج') ||
+        text.contains('میسیج') ||
+        text.contains('پیغام') ||
+        text.contains('message') ||
+        text.contains('msg') ||
+        text.contains('واٹس ایپ') ||
+        text.contains('whatsapp');
+
+    if (!isMessageCommand) {
+      return;
+    }
+
+    final contactName = _extractContactName(spokenText);
+
+    if (contactName == null) {
+      await _speak('یار امیر، مجھے رابطے کا نام دوبارہ بتائیں۔');
+      return;
+    }
+
+    _addMessage(spokenText, true);
+    await _speak('$contactName کو تلاش کر رہی ہوں۔');
+
+    if (!mounted) return;
+
+    await _openContacts(initialSearch: contactName);
+  }
+
   Future<void> _startListening() async {
     if (!_speechAvailable) {
       _showMessage('مائیک کی سہولت دستیاب نہیں۔');
@@ -218,7 +292,7 @@ class _SadaaHomeState extends State<SadaaHome> {
 
     try {
       await _speech.listen(
-        onResult: (result) {
+        onResult: (result) async {
           if (!mounted) return;
 
           setState(() {
@@ -230,6 +304,12 @@ class _SadaaHomeState extends State<SadaaHome> {
 
           if (result.finalResult) {
             setState(() => _isListening = false);
+
+            final spokenText = result.recognizedWords.trim();
+
+            if (spokenText.isNotEmpty) {
+              await _handleVoiceCommand(spokenText);
+            }
           }
         },
         localeId: 'ur_PK',
@@ -245,7 +325,7 @@ class _SadaaHomeState extends State<SadaaHome> {
     }
   }
 
-  Future<void> _openContacts() async {
+  Future<void> _openContacts({String initialSearch = ''}) async {
     try {
       final permission =
           await FlutterContacts.requestPermission(readonly: true);
@@ -270,7 +350,10 @@ class _SadaaHomeState extends State<SadaaHome> {
         isScrollControlled: true,
         backgroundColor: const Color(0xFF191D32),
         builder: (context) {
-          return _ContactPicker(contacts: contacts);
+          return _ContactPicker(
+            contacts: contacts,
+            initialSearch: initialSearch,
+          );
         },
       );
 
@@ -291,6 +374,13 @@ class _SadaaHomeState extends State<SadaaHome> {
     final phone = contact.phones.first.number;
     final name = contact.displayName;
     final messageController = TextEditingController();
+
+    await _speak('یار امیر، $name کے لیے کیا پیغام بھیجنا ہے؟');
+
+    if (!mounted) {
+      messageController.dispose();
+      return;
+    }
 
     final message = await showDialog<String>(
       context: context,
@@ -461,7 +551,7 @@ class _SadaaHomeState extends State<SadaaHome> {
           ),
           actions: [
             IconButton(
-              onPressed: _openContacts,
+              onPressed: () => _openContacts(),
               icon: const Icon(
                 Icons.contacts,
                 color: Color(0xFFAA9AFF),
@@ -584,15 +674,33 @@ class _SadaaHomeState extends State<SadaaHome> {
 
 class _ContactPicker extends StatefulWidget {
   final List<Contact> contacts;
+  final String initialSearch;
 
-  const _ContactPicker({required this.contacts});
+  const _ContactPicker({
+    required this.contacts,
+    this.initialSearch = '',
+  });
 
   @override
   State<_ContactPicker> createState() => _ContactPickerState();
 }
 
 class _ContactPickerState extends State<_ContactPicker> {
-  String searchText = '';
+  late String searchText;
+  late TextEditingController searchController;
+
+  @override
+  void initState() {
+    super.initState();
+    searchText = widget.initialSearch;
+    searchController = TextEditingController(text: searchText);
+  }
+
+  @override
+  void dispose() {
+    searchController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -620,6 +728,8 @@ class _ContactPickerState extends State<_ContactPicker> {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: TextField(
+                controller: searchController,
+                autofocus: true,
                 onChanged: (value) {
                   setState(() => searchText = value);
                 },
