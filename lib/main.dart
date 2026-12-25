@@ -1,7 +1,10 @@
 
 import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(const SadaaApp());
 }
 
@@ -27,77 +30,370 @@ class SadaaApp extends StatelessWidget {
   }
 }
 
-class SadaaHome extends StatelessWidget {
+class ChatMessage {
+  final String text;
+  final bool isUser;
+
+  ChatMessage({required this.text, required this.isUser});
+}
+
+class SadaaHome extends StatefulWidget {
   const SadaaHome({super.key});
+
+  @override
+  State<SadaaHome> createState() => _SadaaHomeState();
+}
+
+class _SadaaHomeState extends State<SadaaHome> {
+  final SpeechToText _speech = SpeechToText();
+  final FlutterTts _tts = FlutterTts();
+  final TextEditingController _controller = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+
+  final List<ChatMessage> _messages = [
+    ChatMessage(
+      text: 'السلام علیکم یار امیر! میں صدا ہوں۔ آپ مجھ سے بات کر سکتے ہیں۔',
+      isUser: false,
+    ),
+  ];
+
+  bool _speechAvailable = false;
+  bool _isListening = false;
+  bool _isSpeaking = false;
+  bool _isBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _initializeAssistant();
+  }
+
+  Future<void> _initializeAssistant() async {
+    try {
+      await _tts.setLanguage('ur-PK');
+      await _tts.setSpeechRate(0.45);
+      await _tts.setVolume(1.0);
+
+      _tts.setStartHandler(() {
+        if (mounted) {
+          setState(() => _isSpeaking = true);
+        }
+      });
+
+      _tts.setCompletionHandler(() {
+        if (mounted) {
+          setState(() => _isSpeaking = false);
+        }
+      });
+
+      _tts.setErrorHandler((message) {
+        if (mounted) {
+          setState(() => _isSpeaking = false);
+        }
+      });
+
+      final available = await _speech.initialize(
+        onStatus: (status) {
+          if (mounted) {
+            setState(() {
+              _isListening = _speech.isListening;
+            });
+          }
+        },
+        onError: (error) {
+          if (mounted) {
+            setState(() {
+              _isListening = false;
+            });
+            _showMessage('مائیک میں مسئلہ ہے۔ دوبارہ کوشش کریں۔');
+          }
+        },
+      );
+
+      if (mounted) {
+        setState(() => _speechAvailable = available);
+      }
+    } catch (e) {
+      if (mounted) {
+        _showMessage('آواز کی سہولت شروع نہیں ہو سکی۔');
+      }
+    }
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  void _addMessage(String text, bool isUser) {
+    if (text.trim().isEmpty) return;
+
+    setState(() {
+      _messages.add(
+        ChatMessage(text: text.trim(), isUser: isUser),
+      );
+    });
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  String _getReply(String message) {
+    final text = message.toLowerCase();
+
+    if (text.contains('السلام') || text.contains('سلام')) {
+      return 'وعلیکم السلام یار امیر! کیسے ہیں آپ؟';
+    }
+
+    if (text.contains('کیا حال') || text.contains('کیسے ہو')) {
+      return 'میں بالکل ٹھیک ہوں یار امیر! آپ سنائیں کیسے ہیں؟';
+    }
+
+    if (text.contains('نام') || text.contains('کون ہو')) {
+      return 'میرا نام صدا ہے۔ میں آپ کی ذاتی اردو اسسٹنٹ ہوں۔';
+    }
+
+    if (text.contains('شکریہ')) {
+      return 'ارے یار امیر! شکریہ کی کوئی بات نہیں۔';
+    }
+
+    if (text.contains('وقت')) {
+      final now = DateTime.now();
+      final hour = now.hour.toString().padLeft(2, '0');
+      final minute = now.minute.toString().padLeft(2, '0');
+      return 'اس وقت گھڑی کے مطابق $hour بج کر $minute منٹ ہوئے ہیں۔';
+    }
+
+    if (text.contains('خدا حافظ') || text.contains('الوداع')) {
+      return 'اللہ حافظ یار امیر! اپنا خیال رکھیے گا۔';
+    }
+
+    return 'یار امیر، میں نے آپ کی بات سن لی ہے۔ ابھی میری ابتدائی صلاحیتیں محدود ہیں، لیکن ہم آہستہ آہستہ مجھے بہتر بنائیں گے۔';
+  }
+
+  Future<void> _sendMessage() async {
+    final message = _controller.text.trim();
+
+    if (message.isEmpty || _isBusy) return;
+
+    _controller.clear();
+    _addMessage(message, true);
+
+    setState(() => _isBusy = true);
+
+    final reply = _getReply(message);
+    await Future.delayed(const Duration(milliseconds: 500));
+
+    if (!mounted) return;
+
+    _addMessage(reply, false);
+
+    setState(() => _isBusy = false);
+
+    await _speak(reply);
+  }
+
+  Future<void> _speak(String text) async {
+    try {
+      await _tts.stop();
+      await _tts.speak(text);
+    } catch (e) {
+      _showMessage('آواز میں جواب نہیں دیا جا سکا۔');
+    }
+  }
+
+  Future<void> _startListening() async {
+    if (!_speechAvailable) {
+      _showMessage('مائیک کی سہولت دستیاب نہیں۔');
+      return;
+    }
+
+    if (_isBusy) return;
+
+    await _tts.stop();
+
+    if (_speech.isListening) {
+      await _speech.stop();
+      if (mounted) {
+        setState(() => _isListening = false);
+      }
+      return;
+    }
+
+    try {
+      await _speech.listen(
+        onResult: (result) {
+          if (!mounted) return;
+
+          setState(() {
+            _controller.text = result.recognizedWords;
+            _controller.selection = TextSelection.fromPosition(
+              TextPosition(offset: _controller.text.length),
+            );
+          });
+
+          if (result.finalResult) {
+            setState(() => _isListening = false);
+          }
+        },
+        localeId: 'ur_PK',
+        listenFor: const Duration(seconds: 30),
+        pauseFor: const Duration(seconds: 3),
+      );
+
+      if (mounted) {
+        setState(() => _isListening = _speech.isListening);
+      }
+    } catch (e) {
+      _showMessage('مائیک شروع نہیں ہو سکا۔');
+    }
+  }
+
+  @override
+  void dispose() {
+    _speech.stop();
+    _tts.stop();
+    _controller.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        body: SafeArea(
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(
-                    Icons.graphic_eq_rounded,
-                    size: 90,
-                    color: Color(0xFF9B8CFF),
-                  ),
-                  const SizedBox(height: 24),
-                  const Text(
-                    'صدا',
-                    style: TextStyle(
-                      fontSize: 42,
-                      fontWeight: FontWeight.bold,
+        appBar: AppBar(
+          backgroundColor: const Color(0xFF191D32),
+          title: const Row(
+            children: [
+              Icon(Icons.graphic_eq, color: Color(0xFFAA9AFF)),
+              SizedBox(width: 10),
+              Text(
+                'صدا',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ],
+          ),
+          actions: [
+            IconButton(
+              onPressed: () async {
+                await _tts.stop();
+                if (mounted) {
+                  setState(() => _isSpeaking = false);
+                }
+              },
+              icon: const Icon(Icons.volume_off),
+              tooltip: 'آواز بند کریں',
+            ),
+          ],
+        ),
+        body: Column(
+          children: [
+            Expanded(
+              child: ListView.builder(
+                controller: _scrollController,
+                padding: const EdgeInsets.all(16),
+                itemCount: _messages.length,
+                itemBuilder: (context, index) {
+                  final message = _messages[index];
+
+                  return Align(
+                    alignment: message.isUser
+                        ? Alignment.centerRight
+                        : Alignment.centerLeft,
+                    child: Container(
+                      constraints: const BoxConstraints(maxWidth: 300),
+                      margin: const EdgeInsets.symmetric(vertical: 7),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: message.isUser
+                            ? const Color(0xFF6555B9)
+                            : const Color(0xFF242940),
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Text(
+                        message.text,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          height: 1.6,
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'SADAA',
-                    style: TextStyle(
-                      fontSize: 18,
-                      letterSpacing: 6,
-                      color: Colors.white70,
-                    ),
-                  ),
-                  const SizedBox(height: 35),
-                  const Text(
-                    'السلام علیکم یار امیر!',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 23,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  const Text(
-                    'آپ کی ذاتی اسسٹنٹ صدا تیار ہو رہی ہے۔',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 16,
-                      color: Colors.white70,
-                    ),
-                  ),
-                  const SizedBox(height: 35),
-                  const CircularProgressIndicator(
-                    color: Color(0xFF9B8CFF),
-                  ),
-                  const SizedBox(height: 18),
-                  const Text(
-                    'ابتدائی ورژن',
-                    style: TextStyle(
-                      color: Colors.white54,
-                      fontSize: 14,
-                    ),
-                  ),
-                ],
+                  );
+                },
               ),
             ),
-          ),
+            if (_isBusy)
+              const Padding(
+                padding: EdgeInsets.all(8),
+                child: Text(
+                  'صدا جواب تیار کر رہی ہے...',
+                  style: TextStyle(color: Colors.white70),
+                ),
+              ),
+            Container(
+              padding: const EdgeInsets.all(12),
+              color: const Color(0xFF191D32),
+              child: SafeArea(
+                child: Row(
+                  children: [
+                    IconButton(
+                      onPressed: _startListening,
+                      icon: Icon(
+                        _isListening ? Icons.stop_circle : Icons.mic,
+                        color: _isListening
+                            ? Colors.redAccent
+                            : const Color(0xFFAA9AFF),
+                        size: 30,
+                      ),
+                      tooltip: 'بولنے کے لیے دبائیں',
+                    ),
+                    Expanded(
+                      child: TextField(
+                        controller: _controller,
+                        textDirection: TextDirection.rtl,
+                        minLines: 1,
+                        maxLines: 4,
+                        decoration: InputDecoration(
+                          hintText: 'اپنا پیغام لکھیں...',
+                          filled: true,
+                          fillColor: const Color(0xFF292E46),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(25),
+                            borderSide: BorderSide.none,
+                          ),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton(
+                      onPressed: _sendMessage,
+                      icon: const Icon(
+                        Icons.send_rounded,
+                        color: Color(0xFFAA9AFF),
+                        size: 28,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
